@@ -1,0 +1,305 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 6 * * *"
+            }
+          ]
+        }
+      },
+      "name": "Every Morning 6AM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [-1712, 752],
+      "id": "f01e441c-8213-4397-9a06-67ceb47b56ab"
+    },
+    {
+      "parameters": {
+        "url": "https://api.open-meteo.com/v1/forecast",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            { "name": "latitude", "value": "31.5204" },
+            { "name": "longitude", "value": "74.3587" },
+            { "name": "daily", "value": "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weathercode" },
+            { "name": "timezone", "value": "Asia/Karachi" },
+            { "name": "forecast_days", "value": "1" }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Fetch Lahore Weather",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [-1488, 752],
+      "id": "3f50f29a-6600-450d-bf7d-adc335fff8a3"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "health",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit#gid=0"
+        },
+        "options": {}
+      },
+      "name": "Read Health History",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [-1264, 752],
+      "id": "ba1b069b-844e-4823-958d-61871f92bfd0"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Weather from upstream — always has data\nconst weatherData = $('Fetch Lahore Weather').first().json;\n\n// Health history — safely handle empty sheet\nlet healthHistory = [];\ntry {\n  const raw = $('Read Health History').all();\n  healthHistory = (raw || []).filter(r => r.json && r.json.Date);\n} catch(e) {\n  healthHistory = [];\n}\n\nconst temp = Math.round(weatherData.daily.temperature_2m_max[0]);\nconst rainChance = weatherData.daily.precipitation_probability_max[0];\nconst date = weatherData.daily.time[0];\n\nconst weatherCodes = {\n  0: 'Clear sky', 1: 'Mainly clear', 2: 'Partly cloudy', 3: 'Overcast',\n  61: 'Light rain', 63: 'Rain', 65: 'Heavy rain',\n  80: 'Rain showers', 95: 'Thunderstorm'\n};\nconst condition = weatherCodes[weatherData.daily.weathercode[0]] ?? 'Mixed';\n\nconst isExtreme = temp >= 42;\nconst isHot = temp >= 38;\nconst isRainy = rainChance >= 60;\n\nlet outdoorAdvice = 'Good for outdoor exercise';\nif (isExtreme) outdoorAdvice = 'DANGEROUS heat — indoor exercise only';\nelse if (isHot) outdoorAdvice = 'Too hot outside — exercise early morning or indoors';\nelse if (isRainy) outdoorAdvice = 'Rainy — indoor exercise recommended';\n\nconst last7 = healthHistory.slice(-7).map(r => r.json || r);\nconst historyText = last7.length > 0\n  ? last7.map(r => `${r.Date}: Workout=${r.Workout_Done || 'N/A'}, Water=${r.Water_Litres || 'N/A'}L, Meals=${r.Meals || 'N/A'}, Weight=${r.Weight_kg || 'N/A'}kg`).join('\\n')\n  : 'No history yet — this is Day 1! Fresh start.';\n\nconst dayOfWeek = new Date().toLocaleDateString('en-US', { weekday: 'long' });\n\nconst prompt = `You are a personal health coach for a person in Lahore, Pakistan. Generate a complete daily health plan.\\n\\nTODAY: ${dayOfWeek}, ${date}\\nWEATHER: ${temp}°C, ${condition}, Rain chance: ${rainChance}%\\nOUTDOOR STATUS: ${outdoorAdvice}\\n\\nUSER PROFILE:\\n- Goals: Lose weight + Build muscle + Stay fit + Increase energy (all goals)\\n- Fitness level: Mixed (provide beginner to advanced options)\\n- Diet: Halal food, local Pakistani foods preferred\\n\\nLAST 7 DAYS HISTORY:\\n${historyText}\\n\\nGenerate a plan with these exact sections:\\n1. 💪 WORKOUT PLAN (30-45 min, adapted to weather — indoor if hot/rainy)\\n2. 🥗 DIET PLAN (3 meals + 2 snacks using local Pakistani foods, with calories)\\n3. 💧 HYDRATION TARGET (based on today's temperature)\\n4. ⚡ ENERGY TIP (one specific tip for today)\\n5. 📊 PROGRESS NOTE (comment on last 7 days if available)\\n\\nBe specific, practical, and motivating. Use bullet points. Keep each section concise.`;\n\nreturn [{\n  json: { prompt, date, temp, rainChance, condition, outdoorAdvice, dayOfWeek }\n}];"
+      },
+      "name": "Build Health Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [-1040, 752],
+      "id": "3aaa4fe8-97e4-4489-bf32-ab2b31229cc9"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer YOUR_GROQ_API_KEY" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={\"model\": \"llama-3.3-70b-versatile\", \"max_tokens\": 1024, \"messages\": [{\"role\": \"system\", \"content\": \"You are an expert personal health coach specializing in fitness and nutrition for people in Pakistan. Always give practical, culturally appropriate advice.\"}, {\"role\": \"user\", \"content\": {{ JSON.stringify($json.prompt) }}}]}",
+        "options": {}
+      },
+      "name": "Groq AI Health Plan",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [-816, 752],
+      "id": "564c478c-cd89-4ddc-9a6a-c0296a2c06f5"
+    },
+    {
+      "parameters": {
+        "jsCode": "const groqResponse = $input.first().json;\nconst aiPlan = groqResponse.choices[0].message.content;\nconst weather = $('Build Health Prompt').first().json;\n\nconst tempEmoji = weather.temp >= 42 ? '🔥' : weather.temp >= 38 ? '☀️' : weather.rainChance >= 60 ? '🌧️' : '✅';\n\nconst slackMessage = `${tempEmoji} *AI Health Coach — ${weather.dayOfWeek}, ${weather.date}*\\n` +\n  `🌡️ Lahore: ${weather.temp}°C | ${weather.condition} | Rain: ${weather.rainChance}%\\n` +\n  `🏃 ${weather.outdoorAdvice}\\n\\n` +\n  `${aiPlan}\\n\\n` +\n  `---\\n` +\n  `📝 *Log your progress today by replying:*\\n` +\n  `✅ Workout: Done/Skip\\n` +\n  `💧 Water: X litres\\n` +\n  `🍽️ Meals: what you ate\\n` +\n  `⚖️ Weight: X kg`;\n\nreturn [{\n  json: {\n    slackMessage, aiPlan,\n    date: weather.date, temp: weather.temp,\n    condition: weather.condition, rainChance: weather.rainChance,\n    outdoorAdvice: weather.outdoorAdvice, dayOfWeek: weather.dayOfWeek\n  }\n}];"
+      },
+      "name": "Build Slack Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [-592, 752],
+      "id": "088ca584-a6eb-4c04-a1d2-f9a7f4ea5979"
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "channel": "masood",
+        "text": "={{ $json.slackMessage }}",
+        "otherOptions": {},
+        "attachments": []
+      },
+      "name": "Send to Slack",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 1,
+      "position": [-368, 640],
+      "id": "36b17934-78b8-41d0-b14f-164c7069f8da"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\n\nreturn [{\n  json: {\n    Date: data.date,\n    Workout_Done: '',\n    Water_Litres: '',\n    Meals: '',\n    Weight_kg: '',\n    Temp_C: data.temp,\n    Weather: data.condition,\n    AI_Plan_Sent: 'Yes'\n  }\n}];"
+      },
+      "name": "Prepare Log Row",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [-368, 864],
+      "id": "42a8d9ce-d3c4-47ee-a57f-65761b35da6f"
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "health",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit#gid=0"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": [],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "Log Today to Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [-144, 864],
+      "id": "c15dc992-d565-46d5-9855-65394fd90b46"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 20 * * 0"
+            }
+          ]
+        }
+      },
+      "name": "Every Sunday 8PM",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [-832, 1344],
+      "id": "11a6764c-1934-4b78-876e-e4410bafc3f0"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list",
+          "cachedResultName": "health",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Sheet1",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/YOUR_GOOGLE_SHEET_ID/edit#gid=0"
+        },
+        "options": {}
+      },
+      "name": "Read Weekly Data",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [-608, 1344],
+      "id": "41d1820b-dabc-4742-b0d6-f67d4e21e0df"
+    },
+    {
+      "parameters": {
+        "jsCode": "const allRows = $input.all().map(r => r.json).filter(r => r && r.Date);\nconst last7 = allRows.slice(-7);\n\nif (last7.length === 0) {\n  return [{ json: {\n    prompt: 'You are a personal health coach. No data has been tracked yet this week. Encourage the user to start tracking their health daily and explain the benefits. Be motivating and warm.',\n    workoutsDone: 0,\n    avgWater: 0,\n    weightChange: 'N/A'\n  }}];\n}\n\nconst workoutsDone = last7.filter(r => r.Workout_Done === 'Done').length;\nconst avgWater = last7.reduce((s, r) => s + (parseFloat(r.Water_Litres) || 0), 0) / last7.length;\nconst weights = last7.filter(r => r.Weight_kg).map(r => parseFloat(r.Weight_kg));\nconst weightChange = weights.length >= 2 ? (weights[weights.length-1] - weights[0]).toFixed(1) : 'N/A';\n\nconst weekSummary = `Weekly Health Report:\\n- Workouts completed: ${workoutsDone}/7 days\\n- Average water intake: ${avgWater.toFixed(1)} litres/day\\n- Weight change this week: ${weightChange} kg\\n- Days tracked: ${last7.length}\\n\\nLast 7 days data:\\n${last7.map(r => `${r.Date}: Workout=${r.Workout_Done||'N/A'}, Water=${r.Water_Litres||'N/A'}L, Weight=${r.Weight_kg||'N/A'}kg`).join('\\n')}`;\n\nconst prompt = `You are a personal health coach. Based on this week's data, give a detailed weekly performance review and next week's strategy.\\n\\n${weekSummary}\\n\\nProvide:\\n1. 🏆 WINS THIS WEEK (what went well)\\n2. ⚠️ AREAS TO IMPROVE (be honest but kind)\\n3. 🎯 NEXT WEEK TARGETS (specific numbers)\\n4. 💡 ONE BIG TIP for next week\\n\\nBe motivating and specific.`;\n\nreturn [{ json: { prompt, workoutsDone, avgWater, weightChange } }];"
+      },
+      "name": "Build Weekly Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [-384, 1344],
+      "id": "f6014072-8e71-428b-a964-063ace6d110b"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.groq.com/openai/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Authorization", "value": "Bearer YOUR_GROQ_API_KEY" },
+            { "name": "Content-Type", "value": "application/json" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={\"model\": \"llama-3.3-70b-versatile\", \"max_tokens\": 1024, \"messages\": [{\"role\": \"system\", \"content\": \"You are an expert personal health coach. Give honest, motivating weekly performance reviews.\"}, {\"role\": \"user\", \"content\": {{ JSON.stringify($json.prompt) }}}]}",
+        "options": {}
+      },
+      "name": "Groq Weekly Analysis",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [-160, 1344],
+      "id": "14d5c6fd-ad67-4ece-87c6-bd7188c357b1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const groqResponse = $input.first().json;\nconst analysis = groqResponse.choices[0].message.content;\nconst stats = $('Build Weekly Report').first().json;\n\nconst workouts = typeof stats.workoutsDone === 'number' ? stats.workoutsDone : 0;\nconst water = typeof stats.avgWater === 'number' ? parseFloat(stats.avgWater).toFixed(1) : '0.0';\nconst weight = stats.weightChange || 'N/A';\n\nconst message = `📊 *Weekly Health Report — Sunday Review*\\n\\n` +\n  `*This Week At A Glance:*\\n` +\n  `💪 Workouts: ${workouts}/7 days\\n` +\n  `💧 Avg Water: ${water}L/day\\n` +\n  `⚖️ Weight Change: ${weight} kg\\n\\n` +\n  `${analysis}`;\n\nreturn [{ json: { message } }];"
+      },
+      "name": "Format Weekly Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 1,
+      "position": [64, 1344],
+      "id": "6713dcfe-5671-4fe8-bd76-365f32bb1cfe"
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "channel": "masood",
+        "text": "={{ $json.message }}",
+        "otherOptions": {},
+        "attachments": []
+      },
+      "name": "Send Weekly Report",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 1,
+      "position": [288, 1344],
+      "id": "ab6ae03d-b09c-4472-83b6-450f3416d3a6"
+    },
+    {
+      "parameters": {},
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [-160, 1584],
+      "id": "2af99e32-7a02-40dd-9bae-adbd08b85448"
+    },
+    {
+      "parameters": {
+        "sendTo": "YOUR_EMAIL@gmail.com",
+        "subject": "Health Coach Bot Error",
+        "emailType": "text",
+        "message": "Your AI Health Coach bot failed. Please check n8n.",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [64, 1584],
+      "name": "Email Error Alert",
+      "id": "d4d250ef-861b-40e7-b08e-b704bc9cbe9f"
+    }
+  ],
+  "connections": {
+    "Every Morning 6AM": { "main": [[{ "node": "Fetch Lahore Weather", "type": "main", "index": 0 }]] },
+    "Fetch Lahore Weather": { "main": [[{ "node": "Read Health History", "type": "main", "index": 0 }]] },
+    "Read Health History": { "main": [[{ "node": "Build Health Prompt", "type": "main", "index": 0 }]] },
+    "Build Health Prompt": { "main": [[{ "node": "Groq AI Health Plan", "type": "main", "index": 0 }]] },
+    "Groq AI Health Plan": { "main": [[{ "node": "Build Slack Message", "type": "main", "index": 0 }]] },
+    "Build Slack Message": { "main": [[{ "node": "Send to Slack", "type": "main", "index": 0 }, { "node": "Prepare Log Row", "type": "main", "index": 0 }]] },
+    "Prepare Log Row": { "main": [[{ "node": "Log Today to Sheets", "type": "main", "index": 0 }]] },
+    "Every Sunday 8PM": { "main": [[{ "node": "Read Weekly Data", "type": "main", "index": 0 }]] },
+    "Read Weekly Data": { "main": [[{ "node": "Build Weekly Report", "type": "main", "index": 0 }]] },
+    "Build Weekly Report": { "main": [[{ "node": "Groq Weekly Analysis", "type": "main", "index": 0 }]] },
+    "Groq Weekly Analysis": { "main": [[{ "node": "Format Weekly Report", "type": "main", "index": 0 }]] },
+    "Format Weekly Report": { "main": [[{ "node": "Send Weekly Report", "type": "main", "index": 0 }]] },
+    "Error Trigger": { "main": [[{ "node": "Email Error Alert", "type": "main", "index": 0 }]] }
+  },
+  "pinData": {},
+  "meta": {
+    "instanceId": "YOUR_N8N_INSTANCE_ID"
+  }
+}

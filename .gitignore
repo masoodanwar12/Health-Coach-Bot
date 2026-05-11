@@ -1,0 +1,17 @@
+# Environment & secrets
+.env
+*.env
+secrets.json
+
+# If you store credentials locally
+credentials/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# VS Code
+.vscode/settings.json
+
+# Node (if you ever add scripts)
+node_modules/
